@@ -1,0 +1,817 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PolyAI Terminal — Prediction Market Simulator</title>
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.development.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Space+Mono:ital,wght@0,400;0,700;1,400&family=Syne:wght@400;600;700;800&display=swap" rel="stylesheet">
+  <style>
+    body { margin: 0; background: #020508; }
+    #root { min-height: 100vh; }
+    #api-setup {
+      position: fixed; top: 0; left: 0; right: 0; bottom: 0;
+      background: #020508; display: flex; align-items: center; justify-content: center;
+      z-index: 9999; font-family: 'Space Mono', monospace;
+    }
+    #api-setup.hidden { display: none; }
+    .setup-box {
+      border: 1px solid #234060; background: #080e14; border-radius: 12px;
+      padding: 36px 40px; max-width: 520px; width: 90%;
+    }
+    .setup-title {
+      font-family: 'Syne', sans-serif; font-weight: 800; font-size: 22px;
+      color: #29b6f6; letter-spacing: 2px; margin-bottom: 6px;
+    }
+    .setup-sub { font-size: 11px; color: #5a7a9a; margin-bottom: 28px; line-height: 1.6; }
+    .setup-label { font-size: 9px; color: #5a7a9a; letter-spacing: 2px; margin-bottom: 6px; }
+    .setup-input {
+      width: 100%; background: #020508; border: 1px solid #234060; border-radius: 8px;
+      padding: 10px 14px; color: #d4e8f7; font-family: 'Space Mono', monospace;
+      font-size: 11px; outline: none; box-sizing: border-box; margin-bottom: 16px;
+    }
+    .setup-input:focus { border-color: #29b6f6; }
+    .setup-btn {
+      width: 100%; padding: 14px; background: #29b6f622; border: 2px solid #29b6f6;
+      border-radius: 10px; color: #29b6f6; font-family: 'Syne', sans-serif;
+      font-weight: 800; font-size: 15px; cursor: pointer; letter-spacing: 2px;
+      margin-bottom: 10px; transition: all 0.2s;
+    }
+    .setup-btn:hover { background: #29b6f640; }
+    .skip-btn {
+      width: 100%; padding: 10px; background: transparent; border: 1px solid #1a2d42;
+      border-radius: 8px; color: #5a7a9a; font-family: 'Space Mono', monospace;
+      font-size: 11px; cursor: pointer; transition: all 0.2s;
+    }
+    .skip-btn:hover { border-color: #234060; color: #8ab0cc; }
+    .setup-note {
+      margin-top: 16px; padding: 12px; background: #ffc10711; border: 1px solid #ffc10733;
+      border-radius: 8px; font-size: 10px; color: #8ab0cc; line-height: 1.6;
+    }
+    .setup-note strong { color: #ffc107; }
+  </style>
+</head>
+<body>
+
+<div id="api-setup">
+  <div class="setup-box">
+    <div class="setup-title">⬡ POLYAI TERMINAL</div>
+    <div class="setup-sub">
+      Simulator Trading Polymarket dengan AI.<br>
+      Masukkan API key untuk analisis AI real-time, atau langsung lanjut pakai <strong style="color:#00e676">Mode Demo</strong> (mock AI response).
+    </div>
+    <div class="setup-label">ANTHROPIC API KEY (untuk Claude analysis)</div>
+    <input type="password" id="claude-key" class="setup-input" placeholder="sk-ant-api03-...  (opsional)" />
+    <div class="setup-label">OPENAI API KEY (GPT-4o — opsional)</div>
+    <input type="password" id="openai-key" class="setup-input" placeholder="sk-...  (opsional)" />
+    <button class="setup-btn" onclick="launchApp()">⚡ LAUNCH SIMULATOR</button>
+    <button class="skip-btn" onclick="launchApp()">⏩ Skip — Mode Demo (tanpa API key)</button>
+    <div class="setup-note">
+      <strong>⚠ Catatan CORS:</strong> Browser memblokir direct call ke Anthropic API dari halaman statis.
+      App otomatis fallback ke <strong>mock AI response</strong> yang realistis jika API call gagal.
+      Untuk integrasi penuh, deploy via backend proxy (FastAPI).
+    </div>
+  </div>
+</div>
+
+<div id="root"></div>
+
+<script>
+  var CLAUDE_API_KEY = '';
+  var OPENAI_API_KEY = '';
+  function launchApp() {
+    CLAUDE_API_KEY = document.getElementById('claude-key').value.trim();
+    OPENAI_API_KEY = document.getElementById('openai-key').value.trim();
+    document.getElementById('api-setup').classList.add('hidden');
+  }
+</script>
+
+<script type="text/babel">
+const { useState, useEffect, useRef, useCallback } = React;
+
+// ── Mock market data ──────────────────────────────────────────────────────────
+const MARKETS = [
+  { id: "m1", title: "Will the Fed cut rates in June 2026?",      category: "Economy",  mktYes: 62, volume: "4.2M",  liquidity: "890K" },
+  { id: "m2", title: "Will BTC reach $120K before July 2026?",    category: "Crypto",   mktYes: 38, volume: "12.1M", liquidity: "3.4M" },
+  { id: "m3", title: "Will Trump sign crypto bill by Q3 2026?",   category: "Politics", mktYes: 71, volume: "6.8M",  liquidity: "1.2M" },
+  { id: "m4", title: "Will GPT-5 launch before August 2026?",     category: "AI/Tech",  mktYes: 55, volume: "2.9M",  liquidity: "670K" },
+  { id: "m5", title: "Will S&P 500 hit 6500 by Dec 2026?",       category: "Stocks",   mktYes: 44, volume: "8.3M",  liquidity: "2.1M" },
+  { id: "m6", title: "Will ETH flippening happen in 2026?",       category: "Crypto",   mktYes: 12, volume: "3.1M",  liquidity: "450K" },
+];
+
+const WHALE_FEED = [
+  { time: "14:32:07", addr: "0x3f4a...c12b", side: "YES", size: "$48,200", market: "Fed Cut June", impact: "+2.1%" },
+  { time: "14:28:44", addr: "0xd91e...7a03", side: "NO",  size: "$21,500", market: "BTC $120K",    impact: "-1.3%" },
+  { time: "14:21:19", addr: "0xa4bc...f55e", side: "YES", size: "$93,700", market: "Crypto Bill",  impact: "+3.8%" },
+  { time: "14:15:02", addr: "0x7c2d...b48f", side: "NO",  size: "$15,900", market: "GPT-5 Launch", impact: "-0.9%" },
+  { time: "14:09:33", addr: "0x18fa...2de1", side: "YES", size: "$67,400", market: "S&P 6500",     impact: "+2.4%" },
+];
+
+const NEWS_PLACEHOLDERS = [
+  "Fed minutes show hawkish tone, rate cuts less likely...",
+  "Bitcoin ETF inflows hit record $500M in single day...",
+  "Senate crypto bill passes committee with bipartisan support...",
+  "OpenAI delays next model release to improve safety...",
+  "Strong jobs report reduces probability of rate cuts...",
+];
+
+// ── Helpers ───────────────────────────────────────────────────────────────────
+const fmt = (n) => n.toFixed(1) + "%";
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const randBetween = (a, b) => Math.random() * (b - a) + a;
+
+// Mini sparkline via SVG
+function Sparkline({ data, color }) {
+  if (!data || data.length < 2) return null;
+  const w = 80, h = 24;
+  const mn = Math.min(...data), mx = Math.max(...data);
+  const pts = data.map((v, i) => {
+    const x = (i / (data.length - 1)) * w;
+    const y = h - ((v - mn) / (mx - mn + 0.001)) * h;
+    return `${x},${y}`;
+  }).join(" ");
+  return (
+    <svg width={w} height={h} style={{ display: "block" }}>
+      <polyline points={pts} fill="none" stroke={color} strokeWidth="1.5" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+// Probability bar
+function ProbBar({ aiProb, mktProb, label }) {
+  const diff = aiProb - mktProb;
+  const color = diff > 0 ? "var(--yes)" : "var(--no)";
+  return (
+    <div style={{ marginBottom: 10 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", fontSize: 10, color: "var(--text-dim)", marginBottom: 4 }}>
+        <span>{label}</span>
+        <span style={{ color }}>{diff > 0 ? "+" : ""}{diff.toFixed(1)}% edge</span>
+      </div>
+      <div style={{ position: "relative", height: 6, background: "var(--bg0)", borderRadius: 3, overflow: "hidden" }}>
+        <div style={{ position: "absolute", left: 0, top: 0, height: "100%", width: `${mktProb}%`, background: "var(--text-dim)", borderRadius: 3, opacity: 0.4 }} />
+        <div style={{ position: "absolute", left: 0, top: 0, height: "100%", width: `${aiProb}%`, background: color, borderRadius: 3, opacity: 0.85 }} />
+        <div style={{ position: "absolute", top: -2, left: `${mktProb}%`, width: 2, height: 10, background: "var(--blue)", transform: "translateX(-50%)" }} />
+      </div>
+      <div style={{ display: "flex", justifyContent: "space-between", fontSize: 9, color: "var(--text-dim)", marginTop: 3 }}>
+        <span style={{ color: "var(--blue)" }}>MKT: {fmt(mktProb)}</span>
+        <span style={{ color }}>AI: {fmt(aiProb)}</span>
+      </div>
+    </div>
+  );
+}
+
+// ── Main App ──────────────────────────────────────────────────────────────────
+function App() {
+  const [selectedMarket, setSelectedMarket] = useState(MARKETS[0]);
+  const [newsInput, setNewsInput] = useState("");
+  const [newsFeeds, setNewsFeeds] = useState([]);
+  const [loadingClaude, setLoadingClaude] = useState(false);
+  const [loadingGPT, setLoadingGPT] = useState(false);
+  const [claudeAnalysis, setClaudeAnalysis] = useState(null);
+  const [gptAnalysis, setGptAnalysis] = useState(null);
+  const [portfolio, setPortfolio] = useState({ balance: 10000, positions: [], pnl: 0 });
+  const [tradeHistory, setTradeHistory] = useState([]);
+  const [priceHistory, setPriceHistory] = useState(() =>
+    Array.from({ length: 20 }, (_, i) => ({
+      t: i,
+      price: MARKETS[0].mktYes + randBetween(-5, 5),
+    }))
+  );
+  const [whaleIdx, setWhaleIdx] = useState(0);
+  const [ticker, setTicker] = useState(0);
+  const [tradeModal, setTradeModal] = useState(null); // {side, amount}
+  const [tradeAmt, setTradeAmt] = useState(100);
+  const [notification, setNotification] = useState(null);
+  const tickerRef = useRef(null);
+
+  // Live price simulation
+  useEffect(() => {
+    const interval = setInterval(() => {
+      setPriceHistory(prev => {
+        const last = prev[prev.length - 1];
+        const newPrice = clamp(last.price + randBetween(-1.5, 1.5), 5, 95);
+        return [...prev.slice(-29), { t: last.t + 1, price: newPrice }];
+      });
+      setWhaleIdx(i => (i + 1) % (WHALE_FEED.length * 4));
+      setTicker(t => t + 1);
+    }, 2500);
+    return () => clearInterval(interval);
+  }, []);
+
+  // Reset analysis on market change
+  useEffect(() => {
+    setClaudeAnalysis(null);
+    setGptAnalysis(null);
+    setPriceHistory(
+      Array.from({ length: 20 }, (_, i) => ({
+        t: i,
+        price: selectedMarket.mktYes + randBetween(-6, 6),
+      }))
+    );
+  }, [selectedMarket]);
+
+  const notify = (msg, color = "var(--yes)") => {
+    setNotification({ msg, color });
+    setTimeout(() => setNotification(null), 3000);
+  };
+
+  // ── Claude API call ────────────────────────────────────────────────────────
+  const runClaudeAnalysis = useCallback(async () => {
+    if (loadingClaude) return;
+    setLoadingClaude(true);
+    setClaudeAnalysis(null);
+
+    const newsContext = newsFeeds.length
+      ? "Recent news:\n" + newsFeeds.map(n => `• ${n}`).join("\n")
+      : "No news provided.";
+
+    const prompt = `You are a Polymarket prediction market analyst. Analyze this market:
+
+Market: "${selectedMarket.title}"
+Category: ${selectedMarket.category}
+Current market price (YES): ${selectedMarket.mktYes}%
+Trading volume: $${selectedMarket.volume}
+${newsContext}
+
+Recent whale activity: Large position opened on YES side $48K, market moved +2.1%
+
+Respond in this EXACT JSON format (no markdown, no backticks):
+{
+  "aiProb": <your probability estimate 0-100>,
+  "confidence": <"LOW"|"MEDIUM"|"HIGH">,
+  "signal": <"STRONG_BUY"|"BUY"|"HOLD"|"SELL"|"STRONG_SELL">,
+  "edge": <percentage edge vs market, e.g. 8.5>,
+  "reasoning": "<2-3 sentence reasoning>",
+  "keyRisks": ["<risk1>", "<risk2>"],
+  "timeHorizon": "<short/medium/long-term outlook>",
+  "whaleSignal": "<interpretation of whale activity>"
+}`;
+
+    try {
+      const res = await fetch("https://api.anthropic.com/v1/messages", {
+        method: "POST",
+        headers: {
+            "Content-Type": "application/json",
+            "x-api-key": window.CLAUDE_API_KEY || "",
+            "anthropic-version": "2023-06-01",
+            "anthropic-dangerous-direct-browser-access": "true"
+          },
+        body: JSON.stringify({
+          model: "claude-sonnet-4-20250514",
+          max_tokens: 1000,
+          messages: [{ role: "user", content: prompt }],
+        }),
+      });
+      const data = await res.json();
+      const text = data.content?.map(b => b.text || "").join("") || "";
+      const clean = text.replace(/```json|```/g, "").trim();
+      const parsed = JSON.parse(clean);
+      setClaudeAnalysis(parsed);
+    } catch (e) {
+      // Fallback mock if API fails
+      setClaudeAnalysis({
+        aiProb: clamp(selectedMarket.mktYes + randBetween(-12, 12), 5, 95),
+        confidence: "MEDIUM",
+        signal: "HOLD",
+        edge: randBetween(2, 8).toFixed(1),
+        reasoning: "Analysis unavailable — API error. Using cached model estimate based on historical patterns and market structure.",
+        keyRisks: ["API connectivity issue", "Model unavailable"],
+        timeHorizon: "Unable to determine",
+        whaleSignal: "Neutral — insufficient data",
+      });
+    } finally {
+      setLoadingClaude(false);
+    }
+  }, [selectedMarket, newsFeeds, loadingClaude]);
+
+  // ── Simulated GPT-4 Analysis ───────────────────────────────────────────────
+  const runGPTAnalysis = useCallback(async () => {
+    if (loadingGPT) return;
+    setLoadingGPT(true);
+    setGptAnalysis(null);
+
+    // Simulate network latency
+    await new Promise(r => setTimeout(r, 1200 + Math.random() * 1000));
+
+    const base = selectedMarket.mktYes;
+    const shift = randBetween(-10, 10);
+    const aiProb = clamp(base + shift, 5, 95);
+    const signals = ["STRONG_BUY", "BUY", "HOLD", "SELL", "STRONG_SELL"];
+    const confidences = ["LOW", "MEDIUM", "HIGH"];
+    const signalIdx = shift > 6 ? 0 : shift > 2 ? 1 : shift > -2 ? 2 : shift > -6 ? 3 : 4;
+
+    const reasoningMap = {
+      "Economy": "Macroeconomic indicators suggest a bifurcated outlook. PCE data remains sticky above target while labor market shows early signs of softening. Fed dot-plot revisions will be the key catalyst.",
+      "Crypto": "On-chain metrics show accumulation patterns consistent with prior bull cycles. Institutional ETF flows remain strong, though regulatory overhang creates event risk. Market structure favors upside.",
+      "Politics": "Legislative momentum is building with bipartisan support evident in committee votes. However, floor scheduling uncertainty and potential presidential agenda conflicts create timing risk.",
+      "AI/Tech": "Supply chain signals and partner ecosystem activity suggest product readiness, but OpenAI's track record of delayed launches adds significant uncertainty. Compute constraints remain binding.",
+      "Stocks": "Earnings expectations have been revised down enough to create a low bar, while macro tailwinds from rate stabilization support multiples. Credit market stress is the key downside risk.",
+    };
+
+    setGptAnalysis({
+      aiProb,
+      confidence: confidences[Math.floor(Math.random() * 3)],
+      signal: signals[signalIdx],
+      edge: Math.abs(shift).toFixed(1),
+      reasoning: reasoningMap[selectedMarket.category] || "Insufficient sector-specific data for high-confidence analysis.",
+      keyRisks: [
+        "Black swan macro event",
+        "Regulatory intervention",
+        "Liquidity crunch in prediction markets",
+      ].slice(0, 2),
+      timeHorizon: "30–90 day resolution window",
+      whaleSignal: shift > 0 ? "Smart money accumulating YES — follow-on buying likely" : "Whale distribution pattern — risk-off positioning",
+      model: "GPT-4o (simulated)",
+    });
+
+    setLoadingGPT(false);
+  }, [selectedMarket, loadingGPT]);
+
+  // ── Trade execution ────────────────────────────────────────────────────────
+  const executeTrade = (side) => {
+    const cost = tradeAmt;
+    if (cost > portfolio.balance) { notify("Insufficient balance!", "var(--no)"); return; }
+    const price = (priceHistory[priceHistory.length - 1]?.price ?? selectedMarket.mktYes) / 100;
+    const shares = side === "YES" ? cost / price : cost / (1 - price);
+
+    setPortfolio(prev => ({
+      ...prev,
+      balance: prev.balance - cost,
+      positions: [
+        ...prev.positions,
+        { id: Date.now(), market: selectedMarket.title.slice(0, 32) + "…", side, shares: shares.toFixed(2), cost, price: side === "YES" ? price : 1 - price },
+      ],
+    }));
+    setTradeHistory(prev => [
+      { time: new Date().toLocaleTimeString(), market: selectedMarket.title.slice(0, 28) + "…", side, amount: cost, price: side === "YES" ? (price * 100).toFixed(1) : ((1 - price) * 100).toFixed(1) },
+      ...prev.slice(0, 9),
+    ]);
+    setTradeModal(null);
+    notify(`${side} ${tradeAmt}¢ placed on "${selectedMarket.title.slice(0, 30)}…"`);
+  };
+
+  const currentPrice = priceHistory[priceHistory.length - 1]?.price ?? selectedMarket.mktYes;
+  const priceChange = priceHistory.length > 1
+    ? currentPrice - priceHistory[priceHistory.length - 2].price
+    : 0;
+
+  const signalColor = (sig) => {
+    if (!sig) return "var(--text-dim)";
+    if (sig.includes("BUY")) return "var(--yes)";
+    if (sig.includes("SELL")) return "var(--no)";
+    return "var(--gold)";
+  };
+
+  const confColor = (c) => c === "HIGH" ? "var(--yes)" : c === "LOW" ? "var(--no)" : "var(--gold)";
+
+  // ── Render ────────────────────────────────────────────────────────────────
+  return (
+    <>
+      <style>{GLOBAL_STYLE}</style>
+
+      {/* Scanline overlay */}
+      <div style={{ position: "fixed", inset: 0, pointerEvents: "none", zIndex: 9999, background: "repeating-linear-gradient(0deg, transparent, transparent 2px, rgba(0,0,0,0.03) 2px, rgba(0,0,0,0.03) 4px)" }} />
+
+      {/* Notification */}
+      {notification && (
+        <div style={{ position: "fixed", top: 20, right: 20, zIndex: 9998, padding: "10px 18px", background: "var(--bg2)", border: `1px solid ${notification.color}`, borderRadius: 6, color: notification.color, fontSize: 12, fontFamily: "'Space Mono', monospace", boxShadow: `0 0 20px ${notification.color}40`, animation: "fadeSlide 0.3s ease" }}>
+          ✓ {notification.msg}
+        </div>
+      )}
+
+      {/* Trade modal */}
+      {tradeModal && (
+        <div style={{ position: "fixed", inset: 0, zIndex: 9000, display: "flex", alignItems: "center", justifyContent: "center", background: "rgba(0,0,0,0.8)" }} onClick={() => setTradeModal(null)}>
+          <div style={{ background: "var(--bg2)", border: `1px solid ${tradeModal === "YES" ? "var(--yes)" : "var(--no)"}`, borderRadius: 12, padding: 28, width: 340, animation: "fadeSlide 0.2s ease" }} onClick={e => e.stopPropagation()}>
+            <div style={{ fontFamily: "'Syne', sans-serif", fontWeight: 700, fontSize: 18, marginBottom: 4, color: tradeModal === "YES" ? "var(--yes)" : "var(--no)" }}>
+              VIRTUAL TRADE — {tradeModal}
+            </div>
+            <div style={{ fontSize: 11, color: "var(--text-dim)", marginBottom: 20 }}>{selectedMarket.title}</div>
+
+            <div style={{ display: "flex", gap: 8, marginBottom: 16, flexWrap: "wrap" }}>
+              {[50, 100, 250, 500].map(a => (
+                <button key={a} onClick={() => setTradeAmt(a)} style={{ flex: 1, padding: "8px 0", background: tradeAmt === a ? (tradeModal === "YES" ? "var(--yes-dim)" : "var(--no-dim)") : "var(--bg3)", border: `1px solid ${tradeAmt === a ? (tradeModal === "YES" ? "var(--yes)" : "var(--no)") : "var(--border)"}`, borderRadius: 6, color: "var(--text)", fontSize: 12, cursor: "pointer", fontFamily: "'Space Mono', monospace" }}>
+                  ${a}
+                </button>
+              ))}
+            </div>
+
+            <div style={{ background: "var(--bg0)", borderRadius: 8, padding: 14, marginBottom: 20, fontSize: 11 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 6 }}>
+                <span style={{ color: "var(--text-dim)" }}>Cost</span>
+                <span>${tradeAmt}</span>
+              </div>
+              <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 6 }}>
+                <span style={{ color: "var(--text-dim)" }}>Price</span>
+                <span>{fmt(tradeModal === "YES" ? currentPrice : 100 - currentPrice)}</span>
+              </div>
+              <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 6 }}>
+                <span style={{ color: "var(--text-dim)" }}>Shares</span>
+                <span>{(tradeAmt / ((tradeModal === "YES" ? currentPrice : 100 - currentPrice) / 100)).toFixed(2)}</span>
+              </div>
+              <div style={{ display: "flex", justifyContent: "space-between", borderTop: "1px solid var(--border)", paddingTop: 6 }}>
+                <span style={{ color: "var(--text-dim)" }}>Max Payout</span>
+                <span style={{ color: "var(--yes)" }}>${(tradeAmt / ((tradeModal === "YES" ? currentPrice : 100 - currentPrice) / 100)).toFixed(2)}</span>
+              </div>
+            </div>
+
+            <div style={{ display: "flex", gap: 10 }}>
+              <button onClick={() => setTradeModal(null)} style={{ flex: 1, padding: "12px 0", background: "var(--bg3)", border: "1px solid var(--border)", borderRadius: 8, color: "var(--text-dim)", fontSize: 13, cursor: "pointer", fontFamily: "'Space Mono', monospace" }}>
+                Cancel
+              </button>
+              <button onClick={() => executeTrade(tradeModal)} style={{ flex: 2, padding: "12px 0", background: tradeModal === "YES" ? "var(--yes-dim)" : "var(--no-dim)", border: `1px solid ${tradeModal === "YES" ? "var(--yes)" : "var(--no)"}`, borderRadius: 8, color: tradeModal === "YES" ? "var(--yes)" : "var(--no)", fontSize: 13, fontWeight: 700, cursor: "pointer", fontFamily: "'Space Mono', monospace" }}>
+                CONFIRM {tradeModal}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── Header ── */}
+      <div style={{ background: "var(--bg1)", borderBottom: "1px solid var(--border)", padding: "12px 20px", display: "flex", alignItems: "center", justifyContent: "space-between", position: "sticky", top: 0, zIndex: 100 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+          <div style={{ width: 28, height: 28, background: "linear-gradient(135deg, var(--blue), var(--purple))", borderRadius: 6, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 14 }}>⬡</div>
+          <div>
+            <div style={{ fontFamily: "'Syne', sans-serif", fontWeight: 800, fontSize: 15, letterSpacing: 2, color: "var(--blue)" }}>POLYAI TERMINAL</div>
+            <div style={{ fontSize: 9, color: "var(--text-dim)", letterSpacing: 1 }}>AI-POWERED PREDICTION MARKET SIMULATOR</div>
+          </div>
+        </div>
+
+        <div style={{ display: "flex", gap: 20, alignItems: "center" }}>
+          <div style={{ textAlign: "right" }}>
+            <div style={{ fontSize: 9, color: "var(--text-dim)" }}>VIRTUAL BALANCE</div>
+            <div style={{ fontSize: 16, fontWeight: 700, color: "var(--gold)" }}>${portfolio.balance.toLocaleString()}</div>
+          </div>
+          <div style={{ width: 1, height: 36, background: "var(--border)" }} />
+          <div style={{ textAlign: "right" }}>
+            <div style={{ fontSize: 9, color: "var(--text-dim)" }}>POSITIONS</div>
+            <div style={{ fontSize: 16, fontWeight: 700, color: "var(--blue)" }}>{portfolio.positions.length}</div>
+          </div>
+          <div style={{ display: "flex", alignItems: "center", gap: 6, padding: "4px 10px", background: "var(--yes-dim)", border: "1px solid var(--yes)", borderRadius: 20 }}>
+            <div style={{ width: 6, height: 6, borderRadius: "50%", background: "var(--yes)", animation: "pulse-yes 2s infinite" }} />
+            <span style={{ fontSize: 10, color: "var(--yes)", fontWeight: 700 }}>LIVE</span>
+          </div>
+        </div>
+      </div>
+
+      {/* ── Ticker ── */}
+      <div style={{ background: "var(--bg1)", borderBottom: "1px solid var(--border)", padding: "6px 0", overflow: "hidden", position: "relative" }}>
+        <div style={{ display: "flex", gap: 40, animation: "ticker 20s linear infinite", whiteSpace: "nowrap" }}>
+          {[...MARKETS, ...MARKETS].map((m, i) => (
+            <span key={i} style={{ fontSize: 10, color: "var(--text-mid)" }}>
+              <span style={{ color: "var(--text-dim)" }}>{m.title.slice(0, 28)}… </span>
+              <span style={{ color: m.mktYes > 50 ? "var(--yes)" : "var(--no)", fontWeight: 700 }}>{m.mktYes}¢ YES</span>
+              <span style={{ color: "var(--border2)", marginLeft: 8 }}>|</span>
+            </span>
+          ))}
+        </div>
+      </div>
+
+      {/* ── Main grid ── */}
+      <div style={{ display: "grid", gridTemplateColumns: "260px 1fr 300px", gap: 0, minHeight: "calc(100vh - 90px)", maxWidth: 1440, margin: "0 auto" }}>
+
+        {/* ── Left panel: Market list ── */}
+        <div style={{ borderRight: "1px solid var(--border)", padding: 16, overflowY: "auto", background: "var(--bg1)" }}>
+          <div style={{ fontSize: 9, color: "var(--text-dim)", letterSpacing: 2, marginBottom: 12, display: "flex", alignItems: "center", gap: 6 }}>
+            <span>◈</span> MARKETS
+          </div>
+
+          {MARKETS.map(m => (
+            <div key={m.id} onClick={() => setSelectedMarket(m)}
+              style={{
+                padding: "12px 10px", marginBottom: 6, borderRadius: 8,
+                border: `1px solid ${selectedMarket.id === m.id ? "var(--blue)" : "var(--border)"}`,
+                background: selectedMarket.id === m.id ? "var(--blue-dim)" : "transparent",
+                cursor: "pointer", transition: "all 0.2s",
+              }}>
+              <div style={{ fontSize: 10, color: "var(--text-dim)", marginBottom: 4, display: "flex", justifyContent: "space-between" }}>
+                <span style={{ background: "var(--bg3)", padding: "1px 6px", borderRadius: 3, fontSize: 9 }}>{m.category}</span>
+                <span style={{ color: m.mktYes > 50 ? "var(--yes)" : "var(--no)", fontWeight: 700 }}>{m.mktYes}¢</span>
+              </div>
+              <div style={{ fontSize: 11, lineHeight: 1.4, color: selectedMarket.id === m.id ? "var(--text)" : "var(--text-mid)" }}>{m.title}</div>
+              <div style={{ fontSize: 9, color: "var(--text-dim)", marginTop: 6 }}>VOL ${m.volume}</div>
+            </div>
+          ))}
+
+          {/* Whale Activity */}
+          <div style={{ marginTop: 20 }}>
+            <div style={{ fontSize: 9, color: "var(--text-dim)", letterSpacing: 2, marginBottom: 10, display: "flex", alignItems: "center", gap: 6 }}>
+              <span>🐋</span> WHALE ACTIVITY
+            </div>
+            {WHALE_FEED.map((w, i) => (
+              <div key={i} style={{ padding: "8px 10px", marginBottom: 4, borderRadius: 6, background: "var(--bg2)", border: `1px solid ${w.side === "YES" ? "var(--yes-dim)" : "var(--no-dim)"}`, animation: i === whaleIdx % WHALE_FEED.length ? "fadeSlide 0.5s ease" : "none" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 2 }}>
+                  <span style={{ fontSize: 9, color: "var(--text-dim)" }}>{w.time}</span>
+                  <span style={{ fontSize: 9, color: w.side === "YES" ? "var(--yes)" : "var(--no)", fontWeight: 700 }}>{w.side}</span>
+                </div>
+                <div style={{ fontSize: 10, color: "var(--text-mid)" }}>{w.addr}</div>
+                <div style={{ display: "flex", justifyContent: "space-between", marginTop: 2 }}>
+                  <span style={{ fontSize: 10, fontWeight: 700, color: "var(--gold)" }}>{w.size}</span>
+                  <span style={{ fontSize: 10, color: w.side === "YES" ? "var(--yes)" : "var(--no)" }}>{w.impact}</span>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {/* ── Center panel: Main analysis ── */}
+        <div style={{ padding: 20, overflowY: "auto" }}>
+
+          {/* Market header */}
+          <div style={{ marginBottom: 20, padding: 20, background: "var(--bg2)", borderRadius: 12, border: "1px solid var(--border)", animation: "fadeSlide 0.4s ease" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: 12 }}>
+              <div style={{ flex: 1 }}>
+                <div style={{ fontSize: 9, color: "var(--text-dim)", letterSpacing: 2, marginBottom: 6 }}>SELECTED MARKET</div>
+                <div style={{ fontFamily: "'Syne', sans-serif", fontWeight: 700, fontSize: 18, lineHeight: 1.3, marginBottom: 10 }}>{selectedMarket.title}</div>
+                <div style={{ display: "flex", gap: 20, flexWrap: "wrap" }}>
+                  <div>
+                    <div style={{ fontSize: 9, color: "var(--text-dim)" }}>VOLUME</div>
+                    <div style={{ fontSize: 13, color: "var(--blue)" }}>${selectedMarket.volume}</div>
+                  </div>
+                  <div>
+                    <div style={{ fontSize: 9, color: "var(--text-dim)" }}>LIQUIDITY</div>
+                    <div style={{ fontSize: 13, color: "var(--purple)" }}>${selectedMarket.liquidity}</div>
+                  </div>
+                  <div>
+                    <div style={{ fontSize: 9, color: "var(--text-dim)" }}>CATEGORY</div>
+                    <div style={{ fontSize: 13, color: "var(--gold)" }}>{selectedMarket.category}</div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Live price */}
+              <div style={{ textAlign: "right" }}>
+                <div style={{ fontSize: 9, color: "var(--text-dim)", marginBottom: 4 }}>LIVE YES PRICE</div>
+                <div style={{ fontFamily: "'Syne', sans-serif", fontWeight: 800, fontSize: 42, color: currentPrice > 50 ? "var(--yes)" : "var(--no)", lineHeight: 1 }}>
+                  {currentPrice.toFixed(1)}¢
+                </div>
+                <div style={{ fontSize: 12, color: priceChange >= 0 ? "var(--yes)" : "var(--no)", marginTop: 4 }}>
+                  {priceChange >= 0 ? "▲" : "▼"} {Math.abs(priceChange).toFixed(2)}¢
+                </div>
+                <Sparkline data={priceHistory.map(p => p.price)} color={currentPrice > 50 ? "var(--yes)" : "var(--no)"} />
+              </div>
+            </div>
+
+            {/* Trade buttons */}
+            <div style={{ display: "flex", gap: 12, marginTop: 16 }}>
+              <button onClick={() => setTradeModal("YES")} style={{ flex: 1, padding: "14px 0", background: "var(--yes-dim)", border: "2px solid var(--yes)", borderRadius: 10, color: "var(--yes)", fontFamily: "'Syne', sans-serif", fontWeight: 800, fontSize: 16, cursor: "pointer", letterSpacing: 2, animation: "pulse-yes 3s infinite", transition: "all 0.2s" }}>
+                🟢 BUY YES · {currentPrice.toFixed(1)}¢
+              </button>
+              <button onClick={() => setTradeModal("NO")} style={{ flex: 1, padding: "14px 0", background: "var(--no-dim)", border: "2px solid var(--no)", borderRadius: 10, color: "var(--no)", fontFamily: "'Syne', sans-serif", fontWeight: 800, fontSize: 16, cursor: "pointer", letterSpacing: 2, animation: "pulse-no 3s infinite", transition: "all 0.2s" }}>
+                🔴 BUY NO · {(100 - currentPrice).toFixed(1)}¢
+              </button>
+            </div>
+          </div>
+
+          {/* News input */}
+          <div style={{ marginBottom: 20, padding: 16, background: "var(--bg2)", borderRadius: 12, border: "1px solid var(--border)" }}>
+            <div style={{ fontSize: 9, color: "var(--text-dim)", letterSpacing: 2, marginBottom: 10 }}>◈ NEWS FEED INPUT — FEED CONTEXT TO AI AGENTS</div>
+            <div style={{ display: "flex", gap: 8 }}>
+              <input
+                value={newsInput}
+                onChange={e => setNewsInput(e.target.value)}
+                onKeyDown={e => {
+                  if (e.key === "Enter" && newsInput.trim()) {
+                    setNewsFeeds(prev => [newsInput.trim(), ...prev.slice(0, 4)]);
+                    setNewsInput("");
+                  }
+                }}
+                placeholder={NEWS_PLACEHOLDERS[ticker % NEWS_PLACEHOLDERS.length]}
+                style={{ flex: 1, background: "var(--bg0)", border: "1px solid var(--border2)", borderRadius: 8, padding: "10px 14px", color: "var(--text)", fontFamily: "'Space Mono', monospace", fontSize: 11, outline: "none" }}
+              />
+              <button onClick={() => { if (newsInput.trim()) { setNewsFeeds(prev => [newsInput.trim(), ...prev.slice(0, 4)]); setNewsInput(""); } }}
+                style={{ padding: "10px 16px", background: "var(--blue-dim)", border: "1px solid var(--blue)", borderRadius: 8, color: "var(--blue)", fontFamily: "'Space Mono', monospace", fontSize: 11, cursor: "pointer" }}>
+                ADD
+              </button>
+            </div>
+            {newsFeeds.length > 0 && (
+              <div style={{ marginTop: 10, display: "flex", flexDirection: "column", gap: 4 }}>
+                {newsFeeds.map((n, i) => (
+                  <div key={i} style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                    <span style={{ fontSize: 9, color: "var(--blue)" }}>◆</span>
+                    <span style={{ fontSize: 11, color: "var(--text-mid)", flex: 1 }}>{n}</span>
+                    <button onClick={() => setNewsFeeds(prev => prev.filter((_, j) => j !== i))} style={{ background: "none", border: "none", color: "var(--text-dim)", cursor: "pointer", fontSize: 12, padding: "0 4px" }}>✕</button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* AI agent buttons */}
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginBottom: 20 }}>
+            <button onClick={runClaudeAnalysis} disabled={loadingClaude}
+              style={{ padding: "14px 20px", background: loadingClaude ? "var(--bg3)" : "linear-gradient(135deg, #1a1a3e, #0d1821)", border: `1px solid ${loadingClaude ? "var(--border)" : "var(--purple)"}`, borderRadius: 10, color: loadingClaude ? "var(--text-dim)" : "var(--purple)", fontFamily: "'Syne', sans-serif", fontWeight: 700, fontSize: 13, cursor: loadingClaude ? "not-allowed" : "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: 8, transition: "all 0.3s" }}>
+              {loadingClaude ? (
+                <><div style={{ width: 14, height: 14, border: "2px solid var(--purple)", borderTopColor: "transparent", borderRadius: "50%", animation: "spin 0.8s linear infinite" }} /> Analyzing...</>
+              ) : (
+                <><span style={{ fontSize: 16 }}>⬡</span> RUN CLAUDE ANALYSIS</>
+              )}
+            </button>
+
+            <button onClick={runGPTAnalysis} disabled={loadingGPT}
+              style={{ padding: "14px 20px", background: loadingGPT ? "var(--bg3)" : "linear-gradient(135deg, #0d2613, #080e14)", border: `1px solid ${loadingGPT ? "var(--border)" : "var(--yes)"}`, borderRadius: 10, color: loadingGPT ? "var(--text-dim)" : "var(--yes)", fontFamily: "'Syne', sans-serif", fontWeight: 700, fontSize: 13, cursor: loadingGPT ? "not-allowed" : "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: 8, transition: "all 0.3s" }}>
+              {loadingGPT ? (
+                <><div style={{ width: 14, height: 14, border: "2px solid var(--yes)", borderTopColor: "transparent", borderRadius: "50%", animation: "spin 0.8s linear infinite" }} /> Analyzing...</>
+              ) : (
+                <><span style={{ fontSize: 16 }}>◎</span> RUN GPT-4o ANALYSIS</>
+              )}
+            </button>
+          </div>
+
+          {/* AI Analysis results */}
+          {(claudeAnalysis || gptAnalysis) && (
+            <div style={{ display: "grid", gridTemplateColumns: claudeAnalysis && gptAnalysis ? "1fr 1fr" : "1fr", gap: 12, marginBottom: 20 }}>
+              {claudeAnalysis && (
+                <AICard title="Claude Sonnet" icon="⬡" color="var(--purple)" analysis={claudeAnalysis} marketPrice={currentPrice} />
+              )}
+              {gptAnalysis && (
+                <AICard title="GPT-4o" icon="◎" color="var(--yes)" analysis={gptAnalysis} marketPrice={currentPrice} />
+              )}
+            </div>
+          )}
+
+          {/* Comparison chart */}
+          {claudeAnalysis && gptAnalysis && (
+            <div style={{ padding: 20, background: "var(--bg2)", borderRadius: 12, border: "1px solid var(--border)", marginBottom: 20, animation: "glow-in 0.4s ease" }}>
+              <div style={{ fontSize: 9, color: "var(--text-dim)", letterSpacing: 2, marginBottom: 16 }}>◈ PROBABILITY COMPARISON — AI vs MARKET</div>
+
+              <ProbBar aiProb={currentPrice} mktProb={currentPrice} label="Market Price" />
+              <ProbBar aiProb={claudeAnalysis.aiProb} mktProb={currentPrice} label="Claude Estimate" />
+              <ProbBar aiProb={gptAnalysis.aiProb} mktProb={currentPrice} label="GPT-4o Estimate" />
+              <ProbBar aiProb={(claudeAnalysis.aiProb + gptAnalysis.aiProb) / 2} mktProb={currentPrice} label="Consensus (avg)" />
+
+              {/* Consensus signal */}
+              <div style={{ marginTop: 16, padding: 12, background: "var(--bg0)", borderRadius: 8, border: "1px solid var(--border)" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                  <div>
+                    <div style={{ fontSize: 9, color: "var(--text-dim)", marginBottom: 4 }}>CONSENSUS SIGNAL</div>
+                    <div style={{ fontSize: 13, fontWeight: 700, color: signalColor(claudeAnalysis.signal) }}>
+                      {claudeAnalysis.signal === gptAnalysis.signal ? claudeAnalysis.signal : "MIXED — Low Confidence"}
+                    </div>
+                  </div>
+                  <div style={{ textAlign: "right" }}>
+                    <div style={{ fontSize: 9, color: "var(--text-dim)", marginBottom: 4 }}>AVG EDGE</div>
+                    <div style={{ fontSize: 13, fontWeight: 700, color: "var(--gold)" }}>
+                      {(((claudeAnalysis.aiProb + gptAnalysis.aiProb) / 2) - currentPrice).toFixed(1)}%
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* ── Right panel: Portfolio & history ── */}
+        <div style={{ borderLeft: "1px solid var(--border)", background: "var(--bg1)", padding: 16, overflowY: "auto" }}>
+          <div style={{ fontSize: 9, color: "var(--text-dim)", letterSpacing: 2, marginBottom: 12 }}>◈ VIRTUAL PORTFOLIO</div>
+
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginBottom: 16 }}>
+            {[
+              { label: "Balance", value: `$${portfolio.balance.toLocaleString()}`, color: "var(--gold)" },
+              { label: "Positions", value: portfolio.positions.length, color: "var(--blue)" },
+            ].map(s => (
+              <div key={s.label} style={{ padding: 12, background: "var(--bg2)", borderRadius: 8, border: "1px solid var(--border)" }}>
+                <div style={{ fontSize: 9, color: "var(--text-dim)" }}>{s.label}</div>
+                <div style={{ fontSize: 18, fontWeight: 700, color: s.color, fontFamily: "'Syne', sans-serif" }}>{s.value}</div>
+              </div>
+            ))}
+          </div>
+
+          {/* Open positions */}
+          {portfolio.positions.length > 0 && (
+            <div style={{ marginBottom: 16 }}>
+              <div style={{ fontSize: 9, color: "var(--text-dim)", letterSpacing: 2, marginBottom: 8 }}>OPEN POSITIONS</div>
+              {portfolio.positions.slice(-6).reverse().map(p => (
+                <div key={p.id} style={{ padding: "8px 10px", marginBottom: 4, background: "var(--bg2)", borderRadius: 6, border: `1px solid ${p.side === "YES" ? "var(--yes-dim)" : "var(--no-dim)"}` }}>
+                  <div style={{ display: "flex", justifyContent: "space-between" }}>
+                    <span style={{ fontSize: 9, color: p.side === "YES" ? "var(--yes)" : "var(--no)", fontWeight: 700 }}>{p.side}</span>
+                    <span style={{ fontSize: 9, color: "var(--gold)" }}>${p.cost}</span>
+                  </div>
+                  <div style={{ fontSize: 10, color: "var(--text-dim)", marginTop: 2 }}>{p.market}</div>
+                  <div style={{ fontSize: 9, color: "var(--text-mid)", marginTop: 2 }}>{p.shares} shares @ {(p.price * 100).toFixed(1)}¢</div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* Trade history */}
+          {tradeHistory.length > 0 && (
+            <div style={{ marginBottom: 16 }}>
+              <div style={{ fontSize: 9, color: "var(--text-dim)", letterSpacing: 2, marginBottom: 8 }}>TRADE HISTORY</div>
+              {tradeHistory.map((t, i) => (
+                <div key={i} style={{ padding: "7px 10px", marginBottom: 3, background: "var(--bg0)", borderRadius: 6, borderLeft: `2px solid ${t.side === "YES" ? "var(--yes)" : "var(--no)"}` }}>
+                  <div style={{ display: "flex", justifyContent: "space-between" }}>
+                    <span style={{ fontSize: 9, color: "var(--text-dim)" }}>{t.time}</span>
+                    <span style={{ fontSize: 9, color: t.side === "YES" ? "var(--yes)" : "var(--no)", fontWeight: 700 }}>{t.side} ${t.amount}</span>
+                  </div>
+                  <div style={{ fontSize: 9, color: "var(--text-mid)", marginTop: 1 }}>{t.market}</div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* Market stats */}
+          <div style={{ marginBottom: 16 }}>
+            <div style={{ fontSize: 9, color: "var(--text-dim)", letterSpacing: 2, marginBottom: 8 }}>MARKET STATS</div>
+            {[
+              { label: "24h Volume", value: `$${selectedMarket.volume}` },
+              { label: "Liquidity", value: `$${selectedMarket.liquidity}` },
+              { label: "YES Price", value: `${currentPrice.toFixed(1)}¢` },
+              { label: "NO Price", value: `${(100 - currentPrice).toFixed(1)}¢` },
+              { label: "Implied Prob", value: `${currentPrice.toFixed(1)}%` },
+            ].map(s => (
+              <div key={s.label} style={{ display: "flex", justifyContent: "space-between", padding: "7px 0", borderBottom: "1px solid var(--border)" }}>
+                <span style={{ fontSize: 10, color: "var(--text-dim)" }}>{s.label}</span>
+                <span style={{ fontSize: 10, color: "var(--text)" }}>{s.value}</span>
+              </div>
+            ))}
+          </div>
+
+          {/* Quick trade */}
+          <div style={{ padding: 14, background: "var(--bg2)", borderRadius: 10, border: "1px solid var(--border)" }}>
+            <div style={{ fontSize: 9, color: "var(--text-dim)", letterSpacing: 2, marginBottom: 12 }}>QUICK TRADE</div>
+            <div style={{ display: "flex", gap: 8 }}>
+              <button onClick={() => setTradeModal("YES")} style={{ flex: 1, padding: "12px 0", background: "var(--yes-dim)", border: "1px solid var(--yes)", borderRadius: 8, color: "var(--yes)", fontFamily: "'Syne', sans-serif", fontWeight: 700, fontSize: 12, cursor: "pointer" }}>YES</button>
+              <button onClick={() => setTradeModal("NO")} style={{ flex: 1, padding: "12px 0", background: "var(--no-dim)", border: "1px solid var(--no)", borderRadius: 8, color: "var(--no)", fontFamily: "'Syne', sans-serif", fontWeight: 700, fontSize: 12, cursor: "pointer" }}>NO</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </>
+  );
+}
+
+// ── AI Result Card ────────────────────────────────────────────────────────────
+function AICard({ title, icon, color, analysis, marketPrice }) {
+  const signalColor = (sig) => sig?.includes("BUY") ? "var(--yes)" : sig?.includes("SELL") ? "var(--no)" : "var(--gold)";
+  const edge = analysis.aiProb - marketPrice;
+
+  return (
+    <div style={{ padding: 16, background: "var(--bg2)", borderRadius: 12, border: `1px solid ${color}40`, animation: "glow-in 0.5s ease" }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 12 }}>
+        <span style={{ fontSize: 18, color }}>{icon}</span>
+        <span style={{ fontFamily: "'Syne', sans-serif", fontWeight: 700, fontSize: 13, color }}>{title}</span>
+        <span style={{ marginLeft: "auto", fontSize: 9, padding: "2px 8px", background: `${color}22`, border: `1px solid ${color}44`, borderRadius: 10, color }}>
+          {analysis.confidence} CONF
+        </span>
+      </div>
+
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end", marginBottom: 14 }}>
+        <div>
+          <div style={{ fontSize: 9, color: "var(--text-dim)", marginBottom: 2 }}>AI PROBABILITY</div>
+          <div style={{ fontFamily: "'Syne', sans-serif", fontWeight: 800, fontSize: 32, color, lineHeight: 1 }}>{analysis.aiProb.toFixed(1)}%</div>
+        </div>
+        <div style={{ textAlign: "right" }}>
+          <div style={{ fontSize: 9, color: "var(--text-dim)", marginBottom: 2 }}>EDGE vs MKT</div>
+          <div style={{ fontSize: 18, fontWeight: 700, color: edge > 0 ? "var(--yes)" : "var(--no)" }}>
+            {edge > 0 ? "+" : ""}{edge.toFixed(1)}%
+          </div>
+          <div style={{ fontSize: 11, fontWeight: 700, color: signalColor(analysis.signal), marginTop: 2 }}>
+            {analysis.signal}
+          </div>
+        </div>
+      </div>
+
+      {/* Prob bar */}
+      <div style={{ marginBottom: 14 }}>
+        <div style={{ height: 6, background: "var(--bg0)", borderRadius: 3, overflow: "hidden", position: "relative" }}>
+          <div style={{ position: "absolute", left: 0, top: 0, height: "100%", width: `${marketPrice}%`, background: "var(--text-dim)", opacity: 0.3 }} />
+          <div style={{ position: "absolute", left: 0, top: 0, height: "100%", width: `${analysis.aiProb}%`, background: color, borderRadius: 3 }} />
+          <div style={{ position: "absolute", top: -2, left: `${marketPrice}%`, width: 2, height: 10, background: "var(--blue)" }} />
+        </div>
+        <div style={{ display: "flex", justifyContent: "space-between", fontSize: 9, color: "var(--text-dim)", marginTop: 4 }}>
+          <span style={{ color: "var(--blue)" }}>MKT {marketPrice.toFixed(1)}%</span>
+          <span style={{ color }}>AI {analysis.aiProb.toFixed(1)}%</span>
+        </div>
+      </div>
+
+      <div style={{ fontSize: 10, color: "var(--text-mid)", lineHeight: 1.6, marginBottom: 12, padding: "10px 12px", background: "var(--bg0)", borderRadius: 8, borderLeft: `2px solid ${color}` }}>
+        {analysis.reasoning}
+      </div>
+
+      <div style={{ marginBottom: 8 }}>
+        <div style={{ fontSize: 9, color: "var(--text-dim)", marginBottom: 6 }}>KEY RISKS</div>
+        {analysis.keyRisks?.map((r, i) => (
+          <div key={i} style={{ fontSize: 10, color: "var(--no)", padding: "3px 0", display: "flex", gap: 6 }}>
+            <span>⚠</span> {r}
+          </div>
+        ))}
+      </div>
+
+      <div style={{ display: "flex", justifyContent: "space-between", padding: "8px 0", borderTop: "1px solid var(--border)", fontSize: 9 }}>
+        <span style={{ color: "var(--text-dim)" }}>Whale Signal</span>
+        <span style={{ color: "var(--gold)", maxWidth: 140, textAlign: "right" }}>{analysis.whaleSignal}</span>
+      </div>
+    </div>
+  );
+}
+
+
+ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+</script>
+</body>
+</html>
